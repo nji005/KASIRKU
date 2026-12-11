@@ -176,7 +176,7 @@ class ProductController extends GetxController {
         _applyFilters();
         localLoaded = true;
       } else {
-        await _localDb.init();
+        await _localDb.init(uid: _auth.currentUid);
         if (_localDb.isInitialized) {
           final cached = await _localDb.getAllProducts();
           products.assignAll(cached);
@@ -194,6 +194,27 @@ class ProductController extends GetxController {
     }
 
     await syncFromFirestore(reportErrorIfEmpty: !localLoaded);
+  }
+
+  /// Clears all in-memory catalog, filter, and form state so switching accounts
+  /// never leaks the previous user's product data.
+  void resetState() {
+    products.clear();
+    filteredProducts.clear();
+    searchController.clear();
+    searchQuery.value = '';
+    selectedFilter.value = filterAll;
+    errorMessage.value = '';
+    formErrorMessage.value = '';
+    editingProduct.value = null;
+    isLoading.value = false;
+    isSyncing.value = false;
+  }
+
+  /// Resets in-memory state and reloads products for the active authenticated user.
+  Future<void> reloadForCurrentUser() async {
+    resetState();
+    await loadProducts(showLoading: true);
   }
 
   Future<void> syncFromFirestore({bool reportErrorIfEmpty = false}) async {

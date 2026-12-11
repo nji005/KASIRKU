@@ -6,42 +6,87 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 /// Offline-first SQLite persistence layer for KASIRKU.
-/// Manages local caching of `products` and offline queue of `transactions`.
+/// Isolates local `products` and `transactions` into per-account database files
+/// (`kasirku_<uid>.db`) so switching warung accounts never mixes local data.
 class LocalDbService extends GetxService {
-  static const String _dbName = 'kasirku.db';
   static const int _dbVersion = 1;
 
   static const String productsTable = 'products';
   static const String transactionsTable = 'transactions';
 
   Database? _database;
+  String? _activeUid;
+
+  String? get activeUid => _activeUid;
 
   bool get isInitialized => _database != null && _database!.isOpen;
 
-  /// Initializes and opens the SQLite database. Safe to call repeatedly.
-  Future<LocalDbService> init() async {
-    if (isInitialized) return this;
+  static String _dbFileNameForUid(String uid) {
+    final sanitized = uid.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return 'kasirku_$sanitized.db';
+  }
+
+  /// Opens the SQLite database scoped to [uid] (`kasirku_<sanitizedUid>.db`).
+  /// When [uid] is null or blank (logged out / test env), closes any open DB
+  /// and leaves [_activeUid] null without opening a shared database file.
+  Future<LocalDbService> init({String? uid}) async {
+    final normalizedUid = uid?.trim();
+    if (normalizedUid == null || normalizedUid.isEmpty) {
+      await close();
+      _activeUid = null;
+      return this;
+    }
+
+    if (isInitialized && _activeUid == normalizedUid) {
+      return this;
+    }
+
+    if (isInitialized && _activeUid != normalizedUid) {
+      await close();
+    }
+
     try {
       final dbPath = await getDatabasesPath();
-      final fullPath = p.join(dbPath, _dbName);
+      final fullPath = p.join(dbPath, _dbFileNameForUid(normalizedUid));
       _database = await openDatabase(
         fullPath,
         version: _dbVersion,
         onCreate: _onCreate,
       );
+      _activeUid = normalizedUid;
     } catch (e) {
       debugPrint('LocalDbService init warning: $e');
+      _activeUid = null;
     }
     return this;
   }
 
+  /// Switches the active SQLite connection to [uid] (or closes it on logout).
+  Future<void> switchUser(String? uid) async {
+    final normalizedUid = uid?.trim();
+    final targetUid =
+        (normalizedUid == null || normalizedUid.isEmpty) ? null : normalizedUid;
+
+    if (targetUid == null && _activeUid == null && !isInitialized) {
+      return;
+    }
+    if (targetUid != null && _activeUid == targetUid && isInitialized) {
+      return;
+    }
+
+    await close();
+    await init(uid: targetUid);
+  }
+
   Future<Database> get database async {
-    if (!isInitialized) {
-      await init();
+    if (!isInitialized && _activeUid != null) {
+      await init(uid: _activeUid);
     }
     final db = _database;
-    if (db == null) {
-      throw StateError('Database lokal SQLite gagal diinisialisasi.');
+    if (db == null || _activeUid == null) {
+      throw StateError(
+        'Database lokal SQLite belum diinisialisasi untuk akun aktif.',
+      );
     }
     return db;
   }
@@ -328,6 +373,7 @@ class LocalDbService extends GetxService {
       await _database!.close();
     }
     _database = null;
+    _activeUid = null;
   }
 
   @override

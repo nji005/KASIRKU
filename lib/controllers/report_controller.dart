@@ -14,7 +14,25 @@ import 'package:kasirku/services/notification_service.dart';
 import 'package:kasirku/services/receipt_service.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// GetX controller managing daily sales reports, offline transaction syncing,
+/// Active report aggregation mode in the Laporan tab.
+enum ReportPeriod { daily, monthly }
+
+/// Per-day sales rollup displayed in Monthly Report mode.
+class DailySalesSummary {
+  const DailySalesSummary({
+    required this.date,
+    required this.revenue,
+    required this.transactionCount,
+    required this.itemsSold,
+  });
+
+  final DateTime date;
+  final int revenue;
+  final int transactionCount;
+  final int itemsSold;
+}
+
+/// GetX controller managing daily & monthly sales reports, offline transaction syncing,
 /// receipt PDF sharing/printing, and account sync diagnostics.
 class ReportController extends GetxController {
   ReportController({
@@ -54,7 +72,10 @@ class ReportController extends GetxController {
   final Connectivity _connectivity;
 
   // Reactive report state
+  final Rx<ReportPeriod> selectedPeriod = ReportPeriod.daily.obs;
   final Rx<DateTime> selectedDate = DateTime.now().obs;
+  final Rx<DateTime> selectedMonth =
+      DateTime(DateTime.now().year, DateTime.now().month).obs;
   final RxList<TransactionModel> transactions = <TransactionModel>[].obs;
   final RxBool isLoading = false.obs;
   final RxBool isSyncing = false.obs;
@@ -66,7 +87,23 @@ class ReportController extends GetxController {
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
-  // Reactive KPI getters
+  bool get isMonthly => selectedPeriod.value == ReportPeriod.monthly;
+
+  /// Active inclusive date range `(start, end)` for the selected period.
+  (DateTime start, DateTime end) get activeRange {
+    if (isMonthly) {
+      final m = selectedMonth.value.toLocal();
+      final start = DateTime(m.year, m.month, 1, 0, 0, 0);
+      final end = DateTime(m.year, m.month + 1, 0, 23, 59, 59, 999);
+      return (start, end);
+    }
+    final d = selectedDate.value.toLocal();
+    final start = DateTime(d.year, d.month, d.day, 0, 0, 0);
+    final end = DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+    return (start, end);
+  }
+
+  // Reactive KPI getters (preserved for both Daily & Monthly modes)
   int get dailyRevenue =>
       transactions.fold(0, (acc, trx) => acc + trx.total);
 
@@ -80,6 +117,52 @@ class ReportController extends GetxController {
     return globalUnsyncedCount.value > inListUnsynced
         ? globalUnsyncedCount.value
         : inListUnsynced;
+  }
+
+  /// Groups active [transactions] by calendar day (newest first) for Monthly mode.
+  List<DailySalesSummary> get dailyBreakdown {
+    if (transactions.isEmpty) return const [];
+
+    final buckets = <DateTime, _MutableDailyBucket>{};
+    for (final trx in transactions) {
+      final local = trx.tanggal.toLocal();
+      final dayKey = DateTime(local.year, local.month, local.day);
+      final bucket = buckets.putIfAbsent(dayKey, _MutableDailyBucket.new);
+      bucket.revenue += trx.total;
+      bucket.transactionCount += 1;
+      bucket.itemsSold += trx.totalItems;
+    }
+
+    final summaries = buckets.entries
+        .map(
+          (entry) => DailySalesSummary(
+            date: entry.key,
+            revenue: entry.value.revenue,
+            transactionCount: entry.value.transactionCount,
+            itemsSold: entry.value.itemsSold,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return summaries;
+  }
+
+  int get activeDaysCount => dailyBreakdown.length;
+
+  int get averageDailyRevenue {
+    final days = activeDaysCount;
+    if (days == 0) return 0;
+    return (dailyRevenue / days).round();
+  }
+
+  int get maxDailyRevenueInMonth {
+    var maxVal = 0;
+    for (final summary in dailyBreakdown) {
+      if (summary.revenue > maxVal) {
+        maxVal = summary.revenue;
+      }
+    }
+    return maxVal;
   }
 
   String get shopName {
@@ -135,15 +218,22 @@ class ReportController extends GetxController {
   }
 
   // ---------------------------------------------------------------------------
-  // Load & Merge Daily Transactions (Offline-First)
+  // Load & Merge Daily / Monthly Transactions (Offline-First)
   // ---------------------------------------------------------------------------
 
   Future<void> loadTransactions({
     DateTime? date,
+    DateTime? month,
     bool showLoading = true,
   }) async {
     if (date != null) {
-      selectedDate.value = date;
+      final localDate = date.toLocal();
+      selectedDate.value = localDate;
+      selectedMonth.value = DateTime(localDate.year, localDate.month);
+    }
+    if (month != null) {
+      final localMonth = month.toLocal();
+      selectedMonth.value = DateTime(localMonth.year, localMonth.month);
     }
 
     if (showLoading) {
@@ -154,11 +244,16 @@ class ReportController extends GetxController {
     var localLoaded = false;
     try {
       if (!_localDb.isInitialized) {
-        await _localDb.init();
+        await _localDb.init(uid: _auth.currentUid);
       }
       if (_localDb.isInitialized) {
-        final localList =
-            await _localDb.getTransactionsByDate(selectedDate.value);
+        final List<TransactionModel> localList;
+        if (isMonthly) {
+          final (start, end) = activeRange;
+          localList = await _localDb.getTransactionsByDateRange(start, end);
+        } else {
+          localList = await _localDb.getTransactionsByDate(selectedDate.value);
+        }
         transactions.assignAll(localList);
         final allUnsynced = await _localDb.getUnsyncedTransactions();
         globalUnsyncedCount.value = allUnsynced.length;
@@ -176,6 +271,27 @@ class ReportController extends GetxController {
     await _mergeRemoteTransactions(reportErrorIfEmpty: !localLoaded);
   }
 
+  /// Clears all in-memory report transactions, sync counters, and period filters
+  /// so switching accounts never leaks the previous user's sales history.
+  void resetState() {
+    transactions.clear();
+    globalUnsyncedCount.value = 0;
+    errorMessage.value = '';
+    statusMessage.value = '';
+    isLoading.value = false;
+    isSyncing.value = false;
+    final now = DateTime.now();
+    selectedPeriod.value = ReportPeriod.daily;
+    selectedDate.value = now;
+    selectedMonth.value = DateTime(now.year, now.month);
+  }
+
+  /// Resets in-memory state and reloads transactions for the active authenticated user.
+  Future<void> reloadForCurrentUser() async {
+    resetState();
+    await loadTransactions(showLoading: true);
+  }
+
   Future<void> _mergeRemoteTransactions({
     bool reportErrorIfEmpty = false,
   }) async {
@@ -190,8 +306,19 @@ class ReportController extends GetxController {
     if (!isOnline.value || uid == null || !_firestore.isFirebaseReady) return;
 
     try {
-      final remoteList =
-          await _firestore.getTransactionsByDate(uid, selectedDate.value);
+      final List<TransactionModel> remoteList;
+      if (isMonthly) {
+        final (start, end) = activeRange;
+        remoteList = await _firestore.getTransactions(
+          uid,
+          startDate: start,
+          endDate: end,
+        );
+      } else {
+        remoteList =
+            await _firestore.getTransactionsByDate(uid, selectedDate.value);
+      }
+
       final merged = _mergeById(
         local: transactions.toList(),
         remote: remoteList,
@@ -233,6 +360,39 @@ class ReportController extends GetxController {
     final list = map.values.toList()
       ..sort((a, b) => b.tanggal.compareTo(a.tanggal));
     return list;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Period & Date/Month Navigation
+  // ---------------------------------------------------------------------------
+
+  Future<void> setPeriod(ReportPeriod period) async {
+    if (selectedPeriod.value == period) return;
+    selectedPeriod.value = period;
+    await loadTransactions();
+  }
+
+  Future<void> previousMonth() async {
+    final current = selectedMonth.value;
+    final prev = DateTime(current.year, current.month - 1);
+    await loadTransactions(month: prev);
+  }
+
+  Future<void> nextMonth() async {
+    final current = selectedMonth.value;
+    final next = DateTime(current.year, current.month + 1);
+    await loadTransactions(month: next);
+  }
+
+  Future<void> selectMonth(int year, int month) async {
+    await loadTransactions(month: DateTime(year, month));
+  }
+
+  Future<void> openDailyFromSummary(DateTime date) async {
+    selectedPeriod.value = ReportPeriod.daily;
+    selectedDate.value = date;
+    selectedMonth.value = DateTime(date.year, date.month);
+    await loadTransactions(date: date);
   }
 
   Future<void> selectDate(DateTime date) => loadTransactions(date: date);
@@ -426,4 +586,10 @@ class ReportController extends GetxController {
     _connectivitySub?.cancel();
     super.onClose();
   }
+}
+
+class _MutableDailyBucket {
+  int revenue = 0;
+  int transactionCount = 0;
+  int itemsSold = 0;
 }

@@ -77,10 +77,18 @@ abstract final class DateFormatter {
     return '${formatDate(date)}, ${formatTime(date, zoneSuffix: zoneSuffix)}';
   }
 
+  static const List<String> monthsShort = _monthsShort;
+
   /// Example: `Desember 2026`
   static String formatMonthYear(DateTime date) {
     final local = date.toLocal();
     return '${_monthsFull[local.month - 1]} ${local.year}';
+  }
+
+  /// Example: `Des 2026`
+  static String formatMonthShortYear(DateTime date) {
+    final local = date.toLocal();
+    return '${_monthsShort[local.month - 1]} ${local.year}';
   }
 
   /// Returns `Hari Ini`, `Kemarin`, or `9 Des 2026`.

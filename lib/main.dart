@@ -32,11 +32,11 @@ Future<void> _bootstrapCoreServices() async {
     );
   }
 
+  final authService = Get.put<AuthService>(AuthService(), permanent: true);
   await Get.putAsync<LocalDbService>(
-    () => LocalDbService().init(),
+    () => LocalDbService().init(uid: authService.currentUid),
     permanent: true,
   );
-  Get.put<AuthService>(AuthService(), permanent: true);
   Get.put<FirestoreService>(FirestoreService(), permanent: true);
   Get.put<ReceiptService>(ReceiptService(), permanent: true);
   await Get.putAsync<NotificationService>(

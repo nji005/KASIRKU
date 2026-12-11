@@ -3,10 +3,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 import 'package:kasirku/controllers/cart_controller.dart';
 import 'package:kasirku/controllers/main_nav_controller.dart';
+import 'package:kasirku/controllers/product_controller.dart';
+import 'package:kasirku/controllers/report_controller.dart';
 import 'package:kasirku/helpers/form_validator.dart';
 import 'package:kasirku/models/user_model.dart';
 import 'package:kasirku/routes/app_routes.dart';
 import 'package:kasirku/services/auth_service.dart';
+import 'package:kasirku/services/local_db_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// GetX controller managing authentication state, persistent session hydration,
@@ -136,10 +139,44 @@ class AuthController extends GetxController {
     _authSubscription = _authService.authStateChanges.listen((user) async {
       if (user == null) {
         currentUser.value = null;
-      } else if (currentUser.value?.uid != user.uid) {
-        currentUser.value = await _authService.getCurrentUserProfile();
+      } else {
+        if (Get.isRegistered<LocalDbService>() &&
+            Get.find<LocalDbService>().activeUid != user.uid) {
+          await Get.find<LocalDbService>().switchUser(user.uid);
+        }
+        if (currentUser.value?.uid != user.uid) {
+          currentUser.value = await _authService.getCurrentUserProfile();
+        }
       }
     });
+  }
+
+  /// Isolates local SQLite storage and resets/reloads in-memory controllers
+  /// whenever the active account session changes (login, register, Google, logout).
+  Future<void> _onAccountSessionChanged(String? uid) async {
+    if (Get.isRegistered<LocalDbService>()) {
+      await Get.find<LocalDbService>().switchUser(uid);
+    }
+
+    if (Get.isRegistered<CartController>()) {
+      Get.find<CartController>().clearCart();
+    }
+
+    if (uid == null) {
+      if (Get.isRegistered<ProductController>()) {
+        Get.find<ProductController>().resetState();
+      }
+      if (Get.isRegistered<ReportController>()) {
+        Get.find<ReportController>().resetState();
+      }
+    } else {
+      if (Get.isRegistered<ProductController>()) {
+        unawaited(Get.find<ProductController>().reloadForCurrentUser());
+      }
+      if (Get.isRegistered<ReportController>()) {
+        unawaited(Get.find<ReportController>().reloadForCurrentUser());
+      }
+    }
   }
 
   Future<void> hydrateCurrentUser() async {
@@ -218,6 +255,7 @@ class AuthController extends GetxController {
       );
       currentUser.value = profile;
       loginPasswordController.clear();
+      await _onAccountSessionChanged(profile.uid);
       _resetMainShellTab();
       // Reset all loading flags BEFORE navigating so destination screens never see stale spinners
       _resetAllLoadingStates();
@@ -247,6 +285,7 @@ class AuthController extends GetxController {
       currentUser.value = profile;
       registerPasswordController.clear();
       confirmPasswordController.clear();
+      await _onAccountSessionChanged(profile.uid);
       _resetMainShellTab();
       _resetAllLoadingStates();
       unawaited(Get.offAllNamed(AppRoutes.main));
@@ -272,6 +311,7 @@ class AuthController extends GetxController {
 
       currentUser.value = profile;
       loginPasswordController.clear();
+      await _onAccountSessionChanged(profile.uid);
       _resetMainShellTab();
       _resetAllLoadingStates();
       unawaited(Get.offAllNamed(AppRoutes.main));
@@ -325,9 +365,7 @@ class AuthController extends GetxController {
     } catch (e) {
       debugPrint('AuthController logout unexpected warning: $e');
     } finally {
-      if (Get.isRegistered<CartController>()) {
-        Get.find<CartController>().clearCart();
-      }
+      await _onAccountSessionChanged(null);
       _resetMainShellTab();
       currentUser.value = null;
       loginPasswordController.clear();

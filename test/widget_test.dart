@@ -17,6 +17,7 @@ import 'package:kasirku/models/user_model.dart';
 import 'package:kasirku/routes/app_pages.dart';
 import 'package:kasirku/routes/app_routes.dart';
 import 'package:kasirku/services/auth_service.dart';
+import 'package:kasirku/services/local_db_service.dart';
 import 'package:kasirku/services/receipt_service.dart';
 import 'package:kasirku/theme/app_theme.dart';
 import 'package:kasirku/views/widgets/dashed_divider.dart';
@@ -744,6 +745,229 @@ void main() {
           ['p_a', 'p_b', 'p_c'],
         );
         expect(find.text('Baru Discan'), findsNothing);
+      },
+    );
+  });
+
+  group('Phase 11 Monthly Report', () {
+    tearDown(() {
+      Get.reset();
+    });
+
+    testWidgets(
+      'switches between Harian & Bulanan on 360x800, computes dailyBreakdown, drills down to daily, and navigates across years',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final reportController = Get.put<ReportController>(ReportController());
+        final sampleProduct = ProductModel(
+          id: 'p_m1',
+          barcode: '8998866200578',
+          nama: 'Indomie Goreng Original',
+          kategori: 'Makanan',
+          harga: 5000,
+          stok: 50,
+          minStok: 5,
+          updatedAt: DateTime(2026, 12, 10),
+        );
+
+        final dec10a = TransactionModel(
+          id: 't_m1',
+          invoiceCode: '#TRX-101',
+          items: [CartItemModel(product: sampleProduct, qty: 4)],
+          total: 20000,
+          bayar: 20000,
+          kembalian: 0,
+          tanggal: DateTime(2026, 12, 10, 14, 15),
+          isSynced: true,
+        );
+        final dec10b = TransactionModel(
+          id: 't_m2',
+          invoiceCode: '#TRX-102',
+          items: [CartItemModel(product: sampleProduct, qty: 2)],
+          total: 10000,
+          bayar: 10000,
+          kembalian: 0,
+          tanggal: DateTime(2026, 12, 10, 9, 30),
+          isSynced: false,
+        );
+        final dec05 = TransactionModel(
+          id: 't_m3',
+          invoiceCode: '#TRX-098',
+          items: [CartItemModel(product: sampleProduct, qty: 4)],
+          total: 20000,
+          bayar: 50000,
+          kembalian: 30000,
+          tanggal: DateTime(2026, 12, 5, 16, 45),
+          isSynced: true,
+        );
+
+        reportController.selectedDate.value = DateTime(2026, 12, 10);
+        reportController.selectedMonth.value = DateTime(2026, 12, 1);
+        reportController.transactions.assignAll([dec10a, dec10b, dec05]);
+
+        await tester.pumpWidget(
+          const KasirkuApp(initialRoute: AppRoutes.report),
+        );
+        await tester.pumpAndSettle();
+
+        // Default opens in Daily mode
+        expect(reportController.selectedPeriod.value, ReportPeriod.daily);
+        expect(find.text('Laporan Harian'), findsOneWidget);
+        expect(find.text('Total Omzet'), findsOneWidget);
+
+        // Tap 'Bulanan' toggle -> switches to Monthly mode cleanly on 360x800
+        await tester.tap(find.text('Bulanan'));
+        await tester.pumpAndSettle();
+
+        expect(reportController.selectedPeriod.value, ReportPeriod.monthly);
+        expect(find.text('Laporan Bulanan'), findsOneWidget);
+        expect(find.text('Total Omzet'), findsOneWidget);
+        expect(find.text('Rekap Per Hari'), findsOneWidget);
+        expect(find.text('2 Hari'), findsOneWidget);
+        expect(reportController.dailyBreakdown.length, 2);
+        expect(reportController.dailyRevenue, 50000);
+        expect(reportController.averageDailyRevenue, 25000);
+        expect(reportController.maxDailyRevenueInMonth, 30000);
+        expect(
+          find.text('Rata-rata/Hari: Rp 25.000 • 2 Hari Aktif'),
+          findsOneWidget,
+        );
+
+        // Drill down by tapping the '5 Des 2026' daily summary card
+        await tester.ensureVisible(find.text('5 Des 2026'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('5 Des 2026'));
+        await tester.pumpAndSettle();
+
+        expect(reportController.selectedPeriod.value, ReportPeriod.daily);
+        expect(find.text('Laporan Harian'), findsOneWidget);
+        expect(reportController.selectedDate.value, DateTime(2026, 12, 5));
+
+        // Switch back to Monthly, pick Jan 2026 via Month Picker dialog, and test cross-year (< / >)
+        await tester.ensureVisible(find.text('Bulanan'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bulanan'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.bySemanticsLabel('Pilih bulan dan tahun'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('Pilih bulan dan tahun'));
+        await tester.pumpAndSettle();
+        expect(find.text('Pilih Bulan Laporan'), findsOneWidget);
+
+        await tester.tap(find.text('Jan'));
+        await tester.pumpAndSettle();
+        expect(reportController.selectedMonth.value, DateTime(2026, 1, 1));
+        expect(find.text('Januari 2026'), findsOneWidget);
+
+        // Previous month crosses from Jan 2026 -> Des 2025
+        await tester.tap(find.bySemanticsLabel('Bulan sebelumnya'));
+        await tester.pumpAndSettle();
+        expect(reportController.selectedMonth.value, DateTime(2025, 12, 1));
+        expect(find.text('Desember 2025'), findsOneWidget);
+
+        // Next month crosses back from Des 2025 -> Jan 2026
+        await tester.tap(find.bySemanticsLabel('Bulan berikutnya'));
+        await tester.pumpAndSettle();
+        expect(reportController.selectedMonth.value, DateTime(2026, 1, 1));
+        expect(find.text('Januari 2026'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Phase 12 Multi-Account Data Isolation', () {
+    tearDown(() {
+      Get.reset();
+    });
+
+    testWidgets(
+      'logout clears products, filteredProducts, cartItems, recentlyScannedIds, transactions, and globalUnsyncedCount',
+      (tester) async {
+        final localDb = await LocalDbService().init(uid: null);
+        expect(localDb.activeUid, isNull);
+        expect(localDb.isInitialized, isFalse);
+
+        Get.put<LocalDbService>(localDb, permanent: true);
+        final fakeAuthService = _FakeGoogleCancelAuthService();
+        Get.put<AuthService>(fakeAuthService, permanent: true);
+        final authController = Get.put<AuthController>(
+          AuthController(authService: fakeAuthService),
+          permanent: true,
+        );
+
+        await tester.pumpWidget(
+          const KasirkuApp(initialRoute: AppRoutes.main),
+        );
+        await tester.pumpAndSettle();
+
+        final productController = Get.find<ProductController>();
+        final cartController = Get.find<CartController>();
+        final reportController = Get.find<ReportController>();
+
+        final now = DateTime(2026, 12, 11, 10, 0);
+        final accountAProduct = ProductModel(
+          id: 'acc_a_p1',
+          barcode: '8991234567890',
+          nama: 'Teh Botol Warung A',
+          kategori: 'Minuman',
+          harga: 5000,
+          stok: 24,
+          minStok: 5,
+          updatedAt: now,
+        );
+        final accountATrx = TransactionModel(
+          id: 'acc_a_trx1',
+          invoiceCode: '#TRX-001',
+          items: [CartItemModel(product: accountAProduct, qty: 2)],
+          total: 10000,
+          bayar: 10000,
+          kembalian: 0,
+          tanggal: now,
+          isSynced: false,
+        );
+
+        // Simulate active Account A session data in memory
+        authController.currentUser.value = UserModel(
+          uid: 'uid_warung_a',
+          email: 'warunga@example.com',
+          namaToko: 'Warung A',
+          createdAt: now,
+        );
+        productController.products.assignAll([accountAProduct]);
+        productController.setFilter(ProductController.filterAll);
+        cartController.addToCart(accountAProduct, fromScan: true);
+        reportController.transactions.assignAll([accountATrx]);
+        reportController.globalUnsyncedCount.value = 2;
+        await tester.pumpAndSettle();
+
+        // Pre-logout sanity assertions
+        expect(productController.products, isNotEmpty);
+        expect(productController.filteredProducts, isNotEmpty);
+        expect(cartController.cartItems, isNotEmpty);
+        expect(cartController.recentlyScannedIds, ['acc_a_p1']);
+        expect(reportController.transactions, isNotEmpty);
+        expect(reportController.globalUnsyncedCount.value, 2);
+
+        // Logout -> must wipe all in-memory user data and route cleanly to /login
+        await authController.logout();
+        await tester.pumpAndSettle();
+
+        expect(productController.products, isEmpty);
+        expect(productController.filteredProducts, isEmpty);
+        expect(cartController.cartItems, isEmpty);
+        expect(cartController.recentlyScannedIds, isEmpty);
+        expect(reportController.transactions, isEmpty);
+        expect(reportController.globalUnsyncedCount.value, 0);
+        expect(localDb.activeUid, isNull);
+        expect(authController.currentUser.value, isNull);
+        expect(authController.isAnyLoading, isFalse);
+        expect(Get.currentRoute, AppRoutes.login);
       },
     );
   });

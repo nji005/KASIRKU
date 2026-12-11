@@ -9,12 +9,13 @@ import 'package:kasirku/views/widgets/dashed_divider.dart';
 import 'package:kasirku/views/widgets/empty_state.dart';
 import 'package:kasirku/views/widgets/error_state.dart';
 import 'package:kasirku/views/widgets/loading_state.dart';
+import 'package:kasirku/views/widgets/neubrutal_button.dart';
 import 'package:kasirku/views/widgets/neubrutal_card.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Daily Sales Report tab rendered inside `MainShellView`.
-/// Uses `FittedBox(fit: BoxFit.scaleDown)` on KPI totals and 3-column stat bar
-/// so large Rupiah figures never overflow narrow 360px viewports.
+/// Daily & Monthly Sales Report tab rendered inside `MainShellView`.
+/// Zero business logic in view — all grouping, averaging, and period changes
+/// are handled inside [ReportController].
 class DailyReportView extends GetView<ReportController> {
   const DailyReportView({super.key});
 
@@ -44,6 +45,7 @@ class DailyReportView extends GetView<ReportController> {
                     Obx(() => _buildStatusBanners()),
                     const SizedBox(height: AppSpacing.md),
                     _buildKpiHeroCard(),
+                    Obx(() => _buildMonthlyBreakdownSection()),
                     const SizedBox(height: AppSpacing.lg),
                     _buildHistorySectionHeader(),
                     const SizedBox(height: AppSpacing.sm),
@@ -63,79 +65,336 @@ class DailyReportView extends GetView<ReportController> {
 
   Widget _buildHeaderCard(BuildContext context) {
     return Obx(() {
+      final isMonthly = controller.isMonthly;
       final date = controller.selectedDate.value;
+      final month = controller.selectedMonth.value;
+
       return NeubrutalCard(
         color: AppColors.surface,
         radius: AppBorders.radiusXl,
         sharpCorner: NeubrutalSharpCorner.bottomRight,
         padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Laporan Harian',
-                    style: AppTextStyles.h1,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    DateFormatter.formatDayDate(date),
-                    style: AppTextStyles.bodySm.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            GestureDetector(
-              onTap: () => controller.pickDate(context),
-              child: Container(
-                constraints: const BoxConstraints(
-                  minHeight: AppSpacing.minTouchTarget,
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryFixed,
-                  borderRadius: AppBorders.pill,
-                  border: Border.all(
-                    color: AppColors.border,
-                    width: AppBorders.width,
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isMonthly ? 'Laporan Bulanan' : 'Laporan Harian',
+                        style: AppTextStyles.h1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isMonthly
+                            ? DateFormatter.formatMonthYear(month)
+                            : DateFormatter.formatDayDate(date),
+                        style: AppTextStyles.bodySm.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.calendar_today_outlined,
-                      size: 16,
-                      color: AppColors.ink,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      DateFormatter.formatRelativeDay(date),
-                      style: AppTextStyles.labelSm.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.ink,
+                const SizedBox(width: AppSpacing.sm),
+                if (isMonthly)
+                  _buildMonthStepperPill(context)
+                else
+                  GestureDetector(
+                    onTap: () => controller.pickDate(context),
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minHeight: AppSpacing.minTouchTarget,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryFixed,
+                        borderRadius: AppBorders.pill,
+                        border: Border.all(
+                          color: AppColors.border,
+                          width: AppBorders.width,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.calendar_today_outlined,
+                            size: 16,
+                            color: AppColors.ink,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            DateFormatter.formatRelativeDay(date),
+                            style: AppTextStyles.labelSm.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ),
+            const SizedBox(height: AppSpacing.md),
+            _buildPeriodSegmentedToggle(isMonthly: isMonthly),
           ],
         ),
       );
     });
+  }
+
+  Widget _buildMonthStepperPill(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: AppSpacing.minTouchTarget),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: AppColors.primaryFixed,
+        borderRadius: AppBorders.pill,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppBorders.width,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            button: true,
+            label: 'Bulan sebelumnya',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: controller.previousMonth,
+              child: const SizedBox(
+                width: 34,
+                height: 40,
+                child: Icon(
+                  Icons.chevron_left_rounded,
+                  size: 22,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'Pilih bulan dan tahun',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _showMonthPickerDialog(context),
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: AppBorders.pill,
+                  border: Border.all(color: AppColors.border),
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  Icons.calendar_month_outlined,
+                  size: 18,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'Bulan berikutnya',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: controller.nextMonth,
+              child: const SizedBox(
+                width: 34,
+                height: 40,
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 22,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodSegmentedToggle({required bool isMonthly}) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: AppBorders.pill,
+        border: Border.all(
+          color: AppColors.border,
+          width: AppBorders.width,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _PeriodSegmentButton(
+              label: 'Harian',
+              isSelected: !isMonthly,
+              onTap: () => controller.setPeriod(ReportPeriod.daily),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _PeriodSegmentButton(
+              label: 'Bulanan',
+              isSelected: isMonthly,
+              onTap: () => controller.setPeriod(ReportPeriod.monthly),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showMonthPickerDialog(BuildContext context) async {
+    final initial = controller.selectedMonth.value;
+    var browsingYear = initial.year;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              child: NeubrutalCard(
+                color: AppColors.surface,
+                radius: AppBorders.radiusXl,
+                sharpCorner: NeubrutalSharpCorner.topRight,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Pilih Bulan Laporan',
+                      style: AppTextStyles.h2,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    // Year Switcher
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: AppBorders.pill,
+                        border: Border.all(
+                          color: AppColors.border,
+                          width: AppBorders.width,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          IconButton(
+                            tooltip: 'Tahun sebelumnya',
+                            onPressed: () =>
+                                setDialogState(() => browsingYear -= 1),
+                            icon: const Icon(
+                              Icons.chevron_left_rounded,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                          Text(
+                            '$browsingYear',
+                            style: AppTextStyles.h2.copyWith(
+                              fontFeatures: AppTextStyles.tabularFeatures,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Tahun berikutnya',
+                            onPressed: () =>
+                                setDialogState(() => browsingYear += 1),
+                            icon: const Icon(
+                              Icons.chevron_right_rounded,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    // 3x4 Month Grid
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: 12,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 2.1,
+                      ),
+                      itemBuilder: (_, index) {
+                        final monthNum = index + 1;
+                        final isSelected = browsingYear == initial.year &&
+                            monthNum == initial.month;
+                        return GestureDetector(
+                          onTap: () {
+                            Navigator.of(dialogContext).pop();
+                            controller.selectMonth(browsingYear, monthNum);
+                          },
+                          child: Container(
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : AppColors.surface,
+                              borderRadius: AppBorders.pill,
+                              border: Border.all(
+                                color: AppColors.border,
+                                width: AppBorders.width,
+                              ),
+                            ),
+                            child: Text(
+                              DateFormatter.monthsShort[index],
+                              style: AppTextStyles.labelLg.copyWith(
+                                color: AppColors.ink,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    NeubrutalButton(
+                      label: 'Batal',
+                      variant: NeubrutalButtonVariant.secondary,
+                      isFullWidth: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Widget _buildStatusBanners() {
@@ -170,6 +429,7 @@ class DailyReportView extends GetView<ReportController> {
       final itemsSold = controller.totalItemsSold;
       final unsynced = controller.unsyncedCount;
       final syncing = controller.isSyncing.value;
+      final isMonthly = controller.isMonthly;
 
       return NeubrutalCard(
         color: AppColors.secondary,
@@ -255,6 +515,37 @@ class DailyReportView extends GetView<ReportController> {
                 ),
               ),
             ),
+            if (isMonthly) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: AppBorders.pill,
+                    border: Border.all(
+                      color: AppColors.border,
+                      width: 1.2,
+                    ),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Rata-rata/Hari: ${CurrencyFormatter.format(controller.averageDailyRevenue)} • ${controller.activeDaysCount} Hari Aktif',
+                      style: AppTextStyles.labelSm.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                        fontFeatures: AppTextStyles.tabularFeatures,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: AppSpacing.md),
             // Nested White 3-Column Divided Stat Bar
             NeubrutalCard(
@@ -301,6 +592,67 @@ class DailyReportView extends GetView<ReportController> {
         ),
       );
     });
+  }
+
+  Widget _buildMonthlyBreakdownSection() {
+    if (!controller.isMonthly) return const SizedBox.shrink();
+    final breakdown = controller.dailyBreakdown;
+    if (breakdown.isEmpty) return const SizedBox.shrink();
+    final maxRevenue = controller.maxDailyRevenueInMonth;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: AppSpacing.lg),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'Rekap Per Hari',
+                style: AppTextStyles.h2,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: AppBorders.pill,
+                border: Border.all(
+                  color: AppColors.border,
+                  width: AppBorders.width,
+                ),
+              ),
+              child: Text(
+                '${breakdown.length} Hari',
+                style: AppTextStyles.labelSm.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: AppTextStyles.tabularFeatures,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        ...List.generate(breakdown.length, (index) {
+          final item = breakdown[index];
+          final ratio = maxRevenue > 0 ? (item.revenue / maxRevenue) : 0.0;
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: index == breakdown.length - 1 ? 0 : AppSpacing.sm,
+            ),
+            child: _DailyBreakdownCard(
+              summary: item,
+              widthRatio: ratio,
+              onTap: () => controller.openDailyFromSummary(item.date),
+            ),
+          );
+        }),
+      ],
+    );
   }
 
   Widget _buildHistorySectionHeader() {
@@ -362,12 +714,15 @@ class DailyReportView extends GetView<ReportController> {
     }
 
     if (controller.transactions.isEmpty) {
+      final isMonthly = controller.isMonthly;
+      final periodLabel = isMonthly
+          ? DateFormatter.formatMonthYear(controller.selectedMonth.value)
+          : DateFormatter.formatDateFull(controller.selectedDate.value);
       return SliverToBoxAdapter(
         child: EmptyState(
           icon: Icons.receipt_long_outlined,
           title: 'Belum Ada Transaksi',
-          message:
-              'Belum ada penjualan tercatat pada ${DateFormatter.formatDateFull(controller.selectedDate.value)}.',
+          message: 'Belum ada penjualan tercatat pada $periodLabel.',
           actionLabel: 'Buka Halaman Kasir',
           actionIcon: Icons.point_of_sale_outlined,
           onAction: controller.startNewTransaction,
@@ -375,6 +730,7 @@ class DailyReportView extends GetView<ReportController> {
       );
     }
 
+    final showDate = controller.isMonthly;
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenMargin),
       sliver: SliverList.separated(
@@ -384,9 +740,161 @@ class DailyReportView extends GetView<ReportController> {
           final trx = controller.transactions[index];
           return _TransactionHistoryCard(
             transaction: trx,
+            showDate: showDate,
             onTap: () => controller.openReceiptDetail(trx),
           );
         },
+      ),
+    );
+  }
+}
+
+class _PeriodSegmentButton extends StatelessWidget {
+  const _PeriodSegmentButton({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isSelected ? AppColors.primary : Colors.transparent,
+            borderRadius: AppBorders.pill,
+            border: Border.all(
+              color: isSelected ? AppColors.border : Colors.transparent,
+              width: AppBorders.width,
+            ),
+          ),
+          child: Text(
+            label,
+            style: AppTextStyles.labelLg.copyWith(
+              color: AppColors.ink,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DailyBreakdownCard extends StatelessWidget {
+  const _DailyBreakdownCard({
+    required this.summary,
+    required this.widthRatio,
+    required this.onTap,
+  });
+
+  final DailySalesSummary summary;
+  final double widthRatio;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final clampedRatio = widthRatio.clamp(0.06, 1.0);
+
+    return NeubrutalCard(
+      color: AppColors.surface,
+      radius: AppBorders.radiusLg,
+      padding: const EdgeInsets.all(AppSpacing.cardPadding),
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                flex: 6,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      DateFormatter.formatDate(summary.date),
+                      style: AppTextStyles.labelLg,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${summary.transactionCount} Transaksi • ${summary.itemsSold} Item',
+                      style: AppTextStyles.bodySm.copyWith(
+                        color: AppColors.textSecondary,
+                        fontFeatures: AppTextStyles.tabularFeatures,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 5,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          CurrencyFormatter.format(summary.revenue),
+                          style: AppTextStyles.priceMd,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: AppColors.ink,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Flat proportional revenue bar (zero gradients, zero shadows)
+          Container(
+            height: 10,
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: AppBorders.pill,
+              border: Border.all(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: clampedRatio,
+                heightFactor: 1.0,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: AppBorders.pill,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -452,13 +960,19 @@ class _TransactionHistoryCard extends StatelessWidget {
   const _TransactionHistoryCard({
     required this.transaction,
     required this.onTap,
+    this.showDate = false,
   });
 
   final TransactionModel transaction;
   final VoidCallback onTap;
+  final bool showDate;
 
   @override
   Widget build(BuildContext context) {
+    final subtitle = showDate
+        ? '${DateFormatter.formatDate(transaction.tanggal)} • ${DateFormatter.formatTime(transaction.tanggal)} • ${transaction.totalItems} Item'
+        : '${DateFormatter.formatTime(transaction.tanggal)} • ${transaction.totalItems} Item';
+
     return NeubrutalCard(
       color: AppColors.surface,
       radius: AppBorders.radiusLg,
@@ -481,7 +995,7 @@ class _TransactionHistoryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${DateFormatter.formatTime(transaction.tanggal)} • ${transaction.totalItems} Item',
+                  subtitle,
                   style: AppTextStyles.bodySm.copyWith(
                     color: AppColors.textSecondary,
                     fontFeatures: AppTextStyles.tabularFeatures,
