@@ -65,7 +65,7 @@ lib/
 **Prinsip Utama:**
 - **Zero Business Logic di Views:** Seluruh file di `lib/views/` hanya merender UI dan meneruskan aksi pengguna ke GetX Controller.
 - **Explicit UI States:** Setiap layar data menangani `LoadingState`, `EmptyState`, dan `ErrorState`.
-- **Offline-First:** SQLite (`sqflite`) menjadi cache & antrean transaksi lokal agar POS tetap operasional tanpa koneksi internet.
+- **Offline-First:** SQLite (`sqflite`) menjadi cache & antrean transaksi lokal agar POS tetap operasional tanpa koneksi internet
 
 ---
 
