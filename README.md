@@ -25,7 +25,7 @@
 6. **Struk Digital PDF Thermal & Laporan Harian (`pdf`, `printing`, `share_plus`)**
    - Pratinjau struk bergaya thermal 80mm yang dapat dihasilkan penuh secara offline.
    - Berbagi struk PDF via WhatsApp/share sheet dan pratinjau cetak lewat `printing`.
-   - Laporan harian menampilkan KPI (*Total Omzet*, *Transaksi*, *Item Terjual*, *Belum Sync*), pemilih tanggal, tombol sinkronisasi transaksi offline, dan riwayat struk yang dapat dibuka kembali.
+   - Laporan harian menampilkan KPI (*Total Omset*, *Transaksi*, *Item Terjual*, *Belum Sync*), pemilih tanggal, tombol sinkronisasi transaksi offline, dan riwayat struk yang dapat dibuka kembali.
 
 ---
 
